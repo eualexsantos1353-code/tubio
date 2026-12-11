@@ -1,0 +1,59 @@
+name: Cinematic test build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - name: Apply Tubio library patches
+        run: |
+          git -C MediaServiceCore apply ../patches/MediaServiceCore.patch
+          git -C SharedModules apply ../patches/SharedModules.patch
+      - name: Apply proposed visual adjustments
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          base = Path('smarttubetv/src/main/res/values')
+          edits = {
+            'tubio_colors.xml': [('tubio_accent', '#FFFF3B30', '#FFFFFFFF')],
+            'tubio_browse.xml': [
+              ('tubio_browse_spotlight_text_start', '56dp', '64dp'),
+              ('tubio_browse_spotlight_text_width', '520dp', '560dp'),
+              ('tubio_browse_spotlight_text_bottom', '40dp', '48dp'),
+              ('tubio_browse_spotlight_title_size', '38sp', '42sp'),
+              ('tubio_browse_spotlight_desc_size', '15sp', '16sp')],
+            'tubio_player.xml': [
+              ('tubio_player_button_primary', '44dp', '48dp'),
+              ('tubio_player_bar_height', '4dp', '5dp'),
+              ('tubio_player_bar_height_active', '8dp', '9dp')]
+          }
+          for filename, changes in edits.items():
+              path = base / filename
+              text = path.read_text()
+              for name, old, new in changes:
+                  before = f'name="{name}">{old}<'
+                  after = f'name="{name}">{new}<'
+                  if text.count(before) != 1:
+                      raise ValueError(f'Expected exactly one match for {name}')
+                  text = text.replace(before, after)
+              path.write_text(text)
+          PY
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Build debug APK and run unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :smarttubetv:assembleDebug :common:testDebugUnitTest :music:testDebugUnitTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tubio-cinematic-debug
+          path: smarttubetv/build/outputs/apk/debug/*universal*.apk
+          if-no-files-found: error
